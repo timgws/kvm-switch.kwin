@@ -2,6 +2,8 @@
 > This repository contains code that was generated with ChatGPT.
 > Read the [blog post about this](https://timg.ws/2026/12/21/i-can-finally-ditch-xorg-thanks-to-chatgpt/) 
 
+This is just the client for KDE. [timgws/kvm-switch](https://github.com/timgws/kvm-switch) has the server, and an additional cross-platform client. 
+
 # Fence for Plasma Wayland
 
 The **Fence** desktop effect observes pointer movement inside KWin. It sends a
