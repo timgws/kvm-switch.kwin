@@ -1,0 +1,10 @@
+{
+    "KPlugin": {
+        "Id": "fence",
+        "Name": "Fence",
+        "Description": "Switch Fence devices when the pointer reaches a desktop edge",
+        "Icon": "video-display",
+        "Category": "Tools",
+        "EnabledByDefault": false
+    }
+}
