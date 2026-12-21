@@ -73,7 +73,7 @@ private:
     EdgeLatch m_latch;
 };
 
-KWIN_EFFECT_FACTORY(FenceEffect, "metadata.json")
+KWIN_EFFECT_FACTORY(FenceEffect, "../metadata.json")
 
 } // namespace KWin
 
