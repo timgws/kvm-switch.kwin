@@ -1,10 +1,14 @@
 #include "settings.h"
 #include "connection.h"
+#include "wallet.h"
 
 #include <QCheckBox>
 #include <QDialogButtonBox>
 #include <QFormLayout>
+#include <QGroupBox>
 #include <QLabel>
+#include <QPushButton>
+#include <QVBoxLayout>
 #include <QLineEdit>
 #include <QSettings>
 
@@ -50,6 +54,14 @@ ClientSettings Settings::load()
     // A saved URL alone cannot authorize sending the launch token to a new host.
     if (validAddress(s.url) && (s.urlFromEnvironment || sameOrigin(s.url, defaultUrl)))
         s.token = qgetenv("FENCE_AUTH_TOKEN");
+    if (!s.tokenFromEnvironment) {
+        const auto key = store.value("walletKey").toString();
+        if (!key.isEmpty() && key == Wallet::key(s.url, s.device)) {
+            s.token = Wallet::read(key);
+            if (s.token.isEmpty())
+                qWarning("Fence could not retrieve its token from KWallet.");
+        }
+    }
     return s;
 }
 
@@ -91,23 +103,50 @@ QNetworkRequest Settings::request(const ClientSettings &s)
 SettingsDialog::SettingsDialog(const ClientSettings &current, QWidget *parent)
     : QDialog(parent)
 {
-    setWindowTitle(tr("Fence settings"));
-    auto *form = new QFormLayout(this);
+    const bool setup = !Settings::error(current).isEmpty();
+    setWindowTitle(setup ? tr("Set up Fence") : tr("Fence settings"));
+    auto *layout = new QVBoxLayout(this);
+    auto *group = new QGroupBox(tr("Server connection"));
+    layout->addWidget(group);
+    auto *form = new QFormLayout(group);
+    form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    form->setRowWrapPolicy(QFormLayout::WrapLongRows);
+
     auto *server = new QLineEdit(validAddress(current.url) ? current.url.toString(QUrl::FullyEncoded) : QString());
     server->setObjectName("server");
-    auto *device = new QLineEdit(current.device);
+    server->setPlaceholderText(QStringLiteral("wss://example.com/ws"));
+    server->setMinimumWidth(fontMetrics().horizontalAdvance(QStringLiteral("wss://fence.example.com:8787/ws    ")));
+    form->addRow(tr("Server &URL"), server);
+    auto *hint = new QLabel(tr("Use wss:// for an encrypted connection. Plain ws:// sends the token unencrypted."));
+    hint->setWordWrap(true);
+    form->addRow(QString(), hint);
+
     auto *token = new QLineEdit;
+    token->setObjectName("token");
     token->setEchoMode(QLineEdit::Password);
-    if (!current.token.isEmpty())
-        token->setPlaceholderText(tr("Leave blank to keep current token"));
+    token->setPlaceholderText(current.token.isEmpty() ? tr("Paste the server’s auth_token")
+                                                     : tr("Leave blank to keep the current token"));
+    form->addRow(tr("Authentication &token"), token);
+
+    const auto previousKey = QSettings("Fence", "Fence").value("walletKey").toString();
+    auto *remember = new QCheckBox(tr("Remember token in KWallet"));
+    remember->setObjectName("rememberToken");
+    remember->setChecked(!previousKey.isEmpty());
+    form->addRow(QString(), remember);
+
+    auto *device = new QLineEdit(current.device);
+    device->setObjectName("device");
+    form->addRow(tr("&Computer name"), device);
+    form->addRow(QString(), new QLabel(setup ? tr("Match the name in your Fence layout.")
+                                            : tr("Name changes apply after restart.")));
     auto *automatic = new QCheckBox(tr("Reconnect automatically"));
+    automatic->setObjectName("autoReconnect");
     automatic->setChecked(current.autoReconnect);
-    form->addRow(tr("Server address"), server);
-    form->addRow(tr("Computer name"), device);
-    form->addRow(QString(), new QLabel(tr("Applies after restart")));
-    form->addRow(tr("Token for this session"), token);
-    form->addRow(QString(), new QLabel(tr("For this session only")));
-    form->addRow(automatic);
+    form->addRow(QString(), automatic);
+    if (!previousKey.isEmpty() && current.token.isEmpty() && !current.tokenFromEnvironment)
+        form->addRow(new QLabel(tr("No matching token was loaded. Unlock KWallet and restart or enter a token.")));
+    if (!previousKey.isEmpty() && current.tokenFromEnvironment)
+        form->addRow(new QLabel(tr("Enter a token to replace the saved KWallet entry.")));
     if (current.urlFromEnvironment)
         form->addRow(new QLabel(tr("FENCE_URL overrides the saved address at launch.")));
     if (current.deviceFromEnvironment)
@@ -116,24 +155,51 @@ SettingsDialog::SettingsDialog(const ClientSettings &current, QWidget *parent)
         form->addRow(new QLabel(tr("At launch FENCE_AUTH_TOKEN requires FENCE_URL for a non-default server.")));
     auto *message = new QLabel;
     message->setWordWrap(true);
-    form->addRow(message);
+    message->setObjectName("validationMessage");
+    message->hide();
+    layout->addWidget(message);
+    const auto report = [message](QWidget *field, const QString &problem) {
+        message->setText(problem);
+        message->show();
+        field->setFocus();
+    };
     auto *buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    form->addRow(buttons);
+    buttons->button(QDialogButtonBox::Ok)->setText(tr("Save"));
+    layout->addWidget(buttons);
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(buttons, &QDialogButtonBox::accepted, this, [=, this] {
         auto next = current;
-        next.url = QUrl(server->text(), QUrl::StrictMode);
+        next.url = QUrl(server->text().trimmed(), QUrl::StrictMode);
         next.device = device->text().trimmed();
         next.autoReconnect = automatic->isChecked();
-        if (!token->text().isEmpty())
+        if (!token->text().isEmpty()) {
             next.token = token->text().toUtf8();
+            next.tokenFromEnvironment = false;
+        }
         if (const auto problem = Settings::error(next); !problem.isEmpty()) {
-            message->setText(problem);
+            report(!validAddress(next.url) ? server : next.device.isEmpty() ? device : token, problem);
             return;
         }
         if (!Settings::sameOrigin(next.url, current.url) && next.token == current.token) {
-            message->setText(tr("Enter a new token for this server."));
+            report(token, tr("Enter a new token for this server."));
             return;
+        }
+        const auto nextKey = remember->isChecked() ? Wallet::key(next.url, next.device) : QString();
+        if (!nextKey.isEmpty() && !previousKey.isEmpty() && next.tokenFromEnvironment
+            && nextKey != previousKey) {
+            report(token, tr("Enter a token to save for this server and computer."));
+            return;
+        }
+        if (nextKey != previousKey || (!nextKey.isEmpty() && !token->text().isEmpty())) {
+            if (!Wallet::update(previousKey, nextKey, next.token, winId())) {
+                report(remember, tr("Could not update KWallet. Unlock your wallet and try again."));
+                return;
+            }
+            QSettings store("Fence", "Fence");
+            if (nextKey.isEmpty())
+                store.remove("walletKey");
+            else
+                store.setValue("walletKey", nextKey);
         }
         Q_EMIT applied(next);
         accept();

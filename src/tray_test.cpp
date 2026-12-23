@@ -11,6 +11,7 @@
 #include <QNetworkRequest>
 #include <QProcess>
 #include <QSignalSpy>
+#include <QSettings>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QWebSocket>
@@ -55,6 +56,7 @@ private Q_SLOTS:
         port = server->serverPort();
         config.reset(new QTemporaryDir);
         QVERIFY(config->isValid());
+        QSettings(config->filePath("Fence/Fence.conf"), QSettings::IniFormat).setValue("askedAutostart", true);
         auto env = QProcessEnvironment::systemEnvironment();
         env.insert("XDG_CONFIG_HOME", config->path());
         env.insert("QT_QPA_PLATFORM", "offscreen");

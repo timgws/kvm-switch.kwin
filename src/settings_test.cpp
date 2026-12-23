@@ -1,3 +1,5 @@
+#include "autostart.h"
+#include "wallet.h"
 #include "bus.h"
 #include "connection.h"
 #include "settings.h"
@@ -7,7 +9,11 @@
 #include <QDBusConnectionInterface>
 #include <QDBusInterface>
 #include <QDialogButtonBox>
+#include <QLabel>
 #include <QLineEdit>
+#include <QFile>
+#include <QMessageBox>
+#include <QStandardPaths>
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QProcess>
@@ -42,6 +48,62 @@ private Q_SLOTS:
         QSettings("Fence", "Fence").clear();
     }
 
+    void firstLoginChoice_data()
+    {
+        QTest::addColumn<bool>("enable");
+        QTest::newRow("accept") << true;
+        QTest::newRow("decline") << false;
+    }
+
+    void firstLoginChoice()
+    {
+        QFETCH(bool, enable);
+        qputenv("FENCE_AUTH_TOKEN", "secret-fixture");
+        int prompts = 0;
+        QTimer answer;
+        connect(&answer, &QTimer::timeout, this, [&] {
+            if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+                ++prompts;
+                box->button(enable ? QMessageBox::Yes : QMessageBox::No)->click();
+            }
+        });
+        answer.start(10);
+        Autostart::askOnce();
+        Autostart::askOnce();
+        QCOMPARE(prompts, 1);
+        QCOMPARE(Autostart::enabled(), enable);
+        QVERIFY(Autostart::setEnabled(true));
+        QFile file(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation)
+                   + "/autostart/io.github.timgws.Fence.desktop");
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto data = file.readAll();
+        QVERIFY(data.contains("Exec="));
+        QVERIFY(data.contains(QCoreApplication::applicationFilePath().toUtf8()));
+        QVERIFY(!data.contains("secret-fixture"));
+        QVERIFY(Autostart::setEnabled(false));
+        QVERIFY(!Autostart::enabled());
+    }
+
+    void walletScope()
+    {
+        const auto key = Wallet::key(QUrl("wss://example.org/ws"), "desk");
+        QVERIFY(!key.isEmpty());
+        QCOMPARE(Wallet::key(QUrl("wss://EXAMPLE.org:443/other"), " desk "), key);
+        QVERIFY(Wallet::key(QUrl("ws://example.org:443"), "desk") != key);
+        QVERIFY(Wallet::key(QUrl("wss://example.org:444"), "desk") != key);
+        QVERIFY(Wallet::key(QUrl("wss://other.example.org"), "desk") != key);
+        QVERIFY(Wallet::key(QUrl("wss://example.org"), "laptop") != key);
+        QVERIFY(Wallet::key(QUrl("wss://user@example.org"), "desk").isEmpty());
+
+        QSettings("Fence", "Fence").setValue("walletKey", key);
+        qputenv("FENCE_DEVICE", "desk");
+        qputenv("FENCE_URL", "wss://other.example.org/ws");
+        QVERIFY(Settings::load().token.isEmpty());
+        qputenv("FENCE_URL", "wss://example.org/ws");
+        qputenv("FENCE_AUTH_TOKEN", "override");
+        QCOMPARE(Settings::load().token, QByteArray("override"));
+    }
+
     void missingToken()
     {
         Connection connection(Settings::load());
@@ -49,6 +111,7 @@ private Q_SLOTS:
         QCOMPARE(connection.snapshot().reason, Reason::Configuration);
         QCOMPARE(connection.snapshot().attemptId, 0ull);
 
+        QSettings("Fence", "Fence").setValue("askedAutostart", true);
         QProcess tray;
         tray.start(qEnvironmentVariable("FENCE_TEST_TRAY"), QStringList{});
         QVERIFY(tray.waitForStarted());
@@ -58,6 +121,44 @@ private Q_SLOTS:
         QCOMPARE(status.property("State").toString(), QString("Disconnected"));
         tray.terminate();
         QVERIFY(tray.waitForFinished());
+    }
+
+    void setupConnection()
+    {
+        auto current = Settings::load();
+        TestClock clock;
+        QList<QNetworkRequest> requests;
+        Connection c(Settings::request(current), current.device, clock,
+                     [&] { return new Recorder(requests); }, [] { return 0; });
+        c.connectNow();
+        QTimer::singleShot(0, &c, [] {
+            auto *dialog = qobject_cast<SettingsDialog *>(QApplication::activeModalWidget());
+            QVERIFY(dialog);
+            QTimer::singleShot(1000, dialog, &QDialog::reject);
+            auto *url = dialog->findChild<QLineEdit *>("server");
+            auto *token = dialog->findChild<QLineEdit *>("token");
+            auto *save = dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok);
+            auto *message = dialog->findChild<QLabel *>("validationMessage");
+            QCOMPARE(token->echoMode(), QLineEdit::Password);
+            url->setText("https://example.org/ws");
+            save->click();
+            QVERIFY(message->isVisible());
+            url->setText("  wss://example.org/ws  ");
+            save->click();
+            QVERIFY(message->text().contains("token"));
+            dialog->findChild<QLineEdit *>("device")->setText("office");
+            token->setText("fixture");
+            save->click();
+        });
+        Settings::edit(current, c);
+        QCOMPARE(requests.size(), 1);
+        QCOMPARE(requests.first().url(), QUrl("wss://example.org/ws"));
+        QCOMPARE(requests.first().rawHeader("Authorization"), QByteArray("Bearer fixture"));
+        QCOMPARE(c.snapshot().device, QString("office"));
+        const auto saved = Settings::load();
+        QCOMPARE(saved.url, current.url);
+        QCOMPARE(saved.device, QString("office"));
+        QVERIFY(saved.token.isEmpty());
     }
 
     void originChange()
@@ -123,7 +224,7 @@ private Q_SLOTS:
         qputenv("FENCE_URL", "wss://example.com/my%20server/ws");
         SettingsDialog dialog(Settings::load());
         QSignalSpy applied(&dialog, &SettingsDialog::applied);
-        dialog.findChild<QCheckBox *>()->setChecked(false);
+        dialog.findChild<QCheckBox *>("autoReconnect")->setChecked(false);
         dialog.findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->click();
         QCOMPARE(applied.size(), 1);
         const auto result = applied.first().first().value<ClientSettings>();

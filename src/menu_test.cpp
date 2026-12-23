@@ -41,6 +41,42 @@ private Q_SLOTS:
         QCOMPARE(present(s, EffectState::Checking, 0).headline, QString("Fence · Checking edge detection…"));
     }
 
+    void outageIconTransitions()
+    {
+        Snapshot s;
+        const auto icon = [&] { return present(s, EffectState::Available, 0).icon; };
+        s.state = "Connecting";
+        QCOMPARE(icon(), QString("network-idle"));
+        s.state = "Disconnected";
+        s.reason = Reason::Transient;
+        QCOMPARE(icon(), QString("fence-offline"));
+        s.lastConnectedUtc = QDateTime::fromMSecsSinceEpoch(100);
+        QCOMPARE(icon(), QString("fence-offline"));
+        s.reason = Reason::None;
+        s.state = "Connecting";
+        QCOMPARE(icon(), QString("fence-offline"));
+        s.state = "Connected";
+        QCOMPARE(icon(), QString("network-transmit-receive"));
+        s.paused = true;
+        QCOMPARE(icon(), QString("media-playback-pause"));
+        s.state = "Disconnected";
+        s.reason = Reason::Manual;
+        QCOMPARE(icon(), QString("network-disconnect"));
+    }
+
+    void offlinePixmap()
+    {
+        ClientSettings settings{QUrl("ws://127.0.0.1/ws"), "desk", "fixture"};
+        Connection connection(settings);
+        EffectMonitor effect;
+        TrayIcon tray(settings, connection, effect);
+        connection.setNetworkAvailable(false);
+        connection.connectNow();
+        const auto image = tray.icon().pixmap(32, 32).toImage();
+        QVERIFY(!image.isNull());
+        QCOMPARE(image.pixelColor(image.width() / 8, image.height() / 2), QColor(220, 38, 38));
+    }
+
     void countdown()
     {
         Snapshot s;
@@ -158,7 +194,7 @@ private Q_SLOTS:
             if (action->isVisible() && action->isEnabled() && !action->isSeparator())
                 actions << action->text();
         }
-        QCOMPARE(actions, QStringList({"Open settings", "Connection", "Details…", "Quit"}));
+        QCOMPARE(actions, QStringList({"Open settings", "Connection", "Details…", "Start Fence at login", "Quit"}));
         menu->popup(QPoint(10, 10));
         QTest::keyClick(menu, Qt::Key_Down);
         QVERIFY(menu->activeAction());

@@ -1,8 +1,37 @@
 #include "menu.h"
+#include "autostart.h"
+#include <QMessageBox>
 #include "settings.h"
 
 #include <QApplication>
+#include <QPainter>
 #include <QStyle>
+
+static const QString outageIconName = QStringLiteral("fence-offline");
+
+static QIcon outageIcon()
+{
+    QIcon icon;
+    for (int size : {16, 22, 24, 32, 48, 64, 96}) {
+        QPixmap pixmap(size, size);
+        pixmap.fill(Qt::transparent);
+        QPainter painter(&pixmap);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.scale(size / 16.0, size / 16.0);
+        const QColor red(220, 38, 38);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(red);
+        painter.drawRoundedRect(QRectF(0, 1, 16, 11), 2, 2);
+        painter.fillRect(7, 12, 2, 2, red);
+        painter.fillRect(4, 14, 8, 1, red);
+        painter.setPen(QPen(Qt::white, 1.8, Qt::SolidLine, Qt::RoundCap));
+        painter.drawLine(QPointF(5.5, 4), QPointF(10.5, 9));
+        painter.drawLine(QPointF(10.5, 4), QPointF(5.5, 9));
+        painter.end();
+        icon.addPixmap(pixmap);
+    }
+    return icon;
+}
 
 MenuModel present(const Snapshot &s, EffectState effect, qint64 nowMs)
 {
@@ -22,9 +51,12 @@ MenuModel present(const Snapshot &s, EffectState effect, qint64 nowMs)
         return model(tr("Check settings"), s.lastError, Primary::Settings, tr("Open settings"), "configure");
     if (s.sleeping || !s.networkAvailable)
         return model(tr("Waiting for network"), tr("Reconnect to the network"), Primary::Details,
-                     tr("Details…"), "network-offline");
-    if (s.state == "Connecting")
-        return model(tr("Connecting…"), device, Primary::Cancel, tr("Cancel"), "network-idle");
+                     tr("Details…"), outageIconName);
+    if (s.state == "Connecting") {
+        const bool retrying = s.attempts > 0 || !s.lastError.isEmpty() || s.lastConnectedUtc.isValid();
+        return model(tr("Connecting…"), device, Primary::Cancel, tr("Cancel"),
+                     retrying ? outageIconName : QStringLiteral("network-idle"));
+    }
     if (s.state != "Connected") {
         const auto remaining = s.retryAtMs - nowMs;
         const bool lost = s.lastConnectedUtc.isValid();
@@ -32,7 +64,7 @@ MenuModel present(const Snapshot &s, EffectState effect, qint64 nowMs)
             : remaining > 0 ? tr("Trying again in %1 s").arg((remaining + 999) / 1000)
             : tr("Trying again now");
         return model(lost ? tr("Connection lost") : tr("Cannot reach server"), reason,
-                     Primary::Reconnect, tr("Reconnect now"), lost ? "network-error" : "dialog-warning");
+                     Primary::Reconnect, tr("Reconnect now"), outageIconName);
     }
     if (s.paused)
         return model(tr("Switching paused"), device, Primary::Resume, tr("Resume switching"), "media-playback-pause");
@@ -79,6 +111,18 @@ TrayIcon::TrayIcon(ClientSettings &settings, Connection &connection, EffectMonit
     m_settingsAction = m_menu.addAction(tr("Settings…"), this, [this] {
         Settings::edit(m_settings, m_connection);
     });
+    auto *startup = m_menu.addAction(tr("Start Fence at login"));
+    startup->setCheckable(true);
+    startup->setChecked(Autostart::enabled());
+    connect(&m_menu, &QMenu::aboutToShow, this, [startup] {
+        startup->setChecked(Autostart::enabled());
+    });
+    connect(startup, &QAction::triggered, this, [startup](bool enabled) {
+        if (!Autostart::setEnabled(enabled)) {
+            startup->setChecked(Autostart::enabled());
+            QMessageBox::warning(nullptr, tr("Fence"), tr("Could not change automatic startup."));
+        }
+    });
     m_menu.addAction(tr("Quit"), qApp, &QCoreApplication::quit);
     setContextMenu(&m_menu);
     connect(&connection, &Connection::changed, this, &TrayIcon::refresh);
@@ -118,7 +162,8 @@ void TrayIcon::refresh()
     setToolTip(view.tooltip);
     if (m_iconName != view.icon) {
         m_iconName = view.icon;
-        setIcon(QIcon::fromTheme(view.icon, qApp->style()->standardIcon(QStyle::SP_ComputerIcon)));
+        setIcon(view.icon == outageIconName ? outageIcon()
+            : QIcon::fromTheme(view.icon, qApp->style()->standardIcon(QStyle::SP_ComputerIcon)));
     }
     if (m_details.isVisible())
         m_details.refresh(s, m_effect.state());

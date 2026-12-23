@@ -40,6 +40,8 @@ void Status::SetAutoReconnect(bool enabled)
 void Status::refresh()
 {
     const auto previous = std::exchange(m_view, m_connection.snapshot());
+    if (previous.device != device())
+        Q_EMIT DeviceChanged(device());
     if (previous.state != state())
         Q_EMIT StateChanged(state());
     if (previous.paused != paused())

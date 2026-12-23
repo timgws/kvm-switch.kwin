@@ -15,9 +15,9 @@ desktop. The Fence server needs no desktop packages or protocol changes.
 
 Target KWin Wayland 6.4 or newer, using the development files for your
 installed KWin version. Install a C++20 compiler, CMake 3.22+, Extra CMake
-Modules, KF6 CoreAddons, KWin development files, and Qt 6.5+ development
-files for Core, Widgets, D-Bus, Network, and WebSockets. Tests also use Qt
-Test, the Qt offscreen platform plugin and dbus-run-session.
+Modules, KF6 CoreAddons, GlobalAccel and Wallet, KWin development files,
+and Qt 6.5+ development files for Core, Widgets, D-Bus, Network, and
+WebSockets. Tests also use Qt Test, the Qt offscreen platform plugin and dbus-run-session.
 
 From the repository root on the desktop, run
 
@@ -39,10 +39,27 @@ It does not talk to your running KWin or Fence server.
 2. In System Settings, search for **Desktop Effects**, enable **Fence** and
    click **Apply**. If it is absent, check the Qt 6 plugin directory under
    `kwin/effects/plugins`, then sign out and back in.
-3. Start `fence-tray` in Plasma. Right-click the tray icon and choose
-   **Open settings**. Enter the WebSocket address, the exact computer name
-   from your layout and the server's `auth_token`. Restart the tray if you
-   changed the computer name. Enter the token again after restarting.
+3. Start `fence-tray` in Plasma. After the login prompt, **Set up Fence**
+   opens if your connection settings are missing or invalid. Enter the
+   server URL (for example, `wss://example.com/ws`), the server's
+   `auth_token` and the computer name from your Fence layout.
+4. Select **Remember token in KWallet** to reuse the token after a restart.
+   Choose **Save** to connect. If you cancel, choose **Open settings** in
+   the tray menu to finish setup later. Once configured, use **Settings…**
+   to edit the connection. Later computer name changes require a restart.
+
+### Login and keyboard shortcut
+
+On first launch Fence asks whether to start at login. Choose **Start Fence
+at login** in the tray menu to change your answer later. This controls
+`$XDG_CONFIG_HOME/autostart/io.github.timgws.Fence.desktop` (normally under
+`~/.config`). The entry launches the current executable by absolute path.
+If you move it, turn startup off and back on from the new location.
+
+Press **Meta+Shift+P** anywhere in Plasma to pause or resume edge switching.
+Change the binding in **System Settings → Shortcuts** under **Fence**.
+Pausing drops edge requests and keeps the connection open. Connection
+alerts still work. The tray menu shows whether switching is paused.
 
 ### Settings and launch overrides
 
@@ -58,8 +75,14 @@ the override before restarting to use the saved value.
 | Reconnect automatically | None | On |
 
 Fence saves the address, name and reconnect preference in per-user Qt
-settings. **The tray keeps the token in memory for this run only.** A blank
-token field keeps the current token if one exists. Changing scheme, host
+settings. By default the token lasts for the current session. If you opt in,
+Fence saves it in the **Fence** folder of the KDE network wallet. The key
+matches the scheme, host, effective port and computer name. A launch token
+takes precedence over the wallet. If access fails, unlock KWallet and restart
+or enter the token again. Clear **Remember token in KWallet** and press
+**OK** to delete the entry and keep using the current session token.
+
+A blank token field keeps the current token if one exists. Changing scheme, host
 or effective port requires a different token. Set `FENCE_URL` explicitly
 alongside `FENCE_AUTH_TOKEN` for any server outside the default origin.
 A saved address alone cannot direct a launch token to a different origin.
@@ -102,6 +125,10 @@ and switching is enabled. Fence has no hardware or switch acknowledgement.
 **Pause switching** leaves the socket open. Pause survives reconnection.
 Choose **Resume switching**, move inside the desktop and enter an edge
 again. The tray discards entries received during pause, sleep or outages.
+
+A red monitor with a white X means the network or server is unreachable.
+It stays red during retries and clears when the socket reconnects. Manual
+disconnects, settings errors and pauses have separate icons.
 
 | Tray status | What to do |
 |---|---|
@@ -224,4 +251,10 @@ to real KVM hardware. Enable automatic retries and desktop notices.
 5. Ask a first-time tester to pause, resume, find the last error and recover
    from a stopped server without a terminal. Record confusing labels and
    update the corresponding menu tests before release.
+6. Accept the first-launch prompt and save a test token in KWallet. Log out
+   and in without launch overrides. Check that one tray starts and connects.
+   With another window focused, press **Meta+Shift+P** and check that edge
+   entries send no frames. Press again and verify a fresh entry switches.
+   Disable startup and wallet storage. Confirm the wallet entry is removed
+   and the next login does not start Fence.
 

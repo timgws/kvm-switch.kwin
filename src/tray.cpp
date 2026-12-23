@@ -1,4 +1,5 @@
 #include "availability.h"
+#include "autostart.h"
 #include "bus.h"
 #include "connection.h"
 #include "effectmonitor.h"
@@ -7,7 +8,9 @@
 #include "settings.h"
 #include "status.h"
 
+#include <KGlobalAccel>
 #include <QApplication>
+#include <QKeySequence>
 #include <QDBusConnection>
 #include <QDBusError>
 #include <QTimer>
@@ -37,9 +40,24 @@ public:
         connect(&m_availability, &Availability::sleepingChanged, &m_connection, &Connection::setSleeping);
         m_availability.start();
         m_icon.start();
+        auto *toggle = new QAction(tr("Pause or resume edge switching"), this);
+        toggle->setObjectName(QStringLiteral("toggle-edge-switching"));
+        toggle->setAutoRepeat(false);
+        connect(toggle, &QAction::triggered, &m_status, &Status::TogglePause);
+        const QList<QKeySequence> keys{QKeySequence(Qt::META | Qt::SHIFT | Qt::Key_P)};
+        KGlobalAccel::self()->setDefaultShortcut(toggle, keys);
+        if (!KGlobalAccel::self()->setShortcut(toggle, keys))
+            qWarning("Fence could not register its global shortcut. Check Plasma shortcut settings.");
+        QTimer::singleShot(0, this, [this] {
+            Autostart::askOnce();
+            if (!Settings::error(m_settings).isEmpty())
+                Settings::edit(m_settings, m_connection);
+        });
         m_alarm.setSingleShot(true);
         m_alarm.setTimerType(Qt::PreciseTimer);
         connect(&m_alarm, &QTimer::timeout, this, &FenceTray::notify);
+        // Missing credentials already open setup. Avoid a duplicate warning.
+        m_connection.connectNow();
         connect(&m_connection, &Connection::changed, this, &FenceTray::notify);
         connect(&m_icon, &QSystemTrayIcon::messageClicked, this, [this] {
             if (isTerminal(m_connection.snapshot().reason))
@@ -47,7 +65,6 @@ public:
             else
                 m_icon.showDetails();
         });
-        m_connection.connectNow();
         return true;
     }
 

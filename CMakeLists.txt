@@ -28,7 +28,11 @@ endif()
 if(FENCE_BUILD_TRAY)
     include(GNUInstallDirs)
     find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets Network WebSockets)
+    find_package(KF6GlobalAccel REQUIRED)
+    find_package(KF6Wallet REQUIRED)
     add_library(fence-client STATIC
+        src/autostart.cpp src/autostart.h
+        src/wallet.cpp src/wallet.h
         src/connection.cpp src/connection.h
         src/availability.cpp src/availability.h
         src/settings.cpp src/settings.h
@@ -37,9 +41,9 @@ if(FENCE_BUILD_TRAY)
         src/details.cpp src/details.h
         src/status.cpp src/status.h
         src/notifications.cpp src/notifications.h)
-    target_link_libraries(fence-client PUBLIC Qt6::Widgets Qt6::Network Qt6::WebSockets PRIVATE Qt6::DBus)
+    target_link_libraries(fence-client PUBLIC Qt6::Widgets Qt6::Network Qt6::WebSockets PRIVATE Qt6::DBus KF6::Wallet)
     add_executable(fence-tray src/tray.cpp)
-    target_link_libraries(fence-tray PRIVATE fence-client Qt6::Widgets Qt6::DBus)
+    target_link_libraries(fence-tray PRIVATE fence-client Qt6::Widgets Qt6::DBus KF6::GlobalAccel)
     install(TARGETS fence-tray RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif()
 

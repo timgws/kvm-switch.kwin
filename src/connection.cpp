@@ -106,6 +106,9 @@ bool Connection::applySettings(const ClientSettings &s)
         setAutoReconnect(s.autoReconnect);
         return true;
     }
+    // The first valid configuration supplies the name for this session.
+    if (m_request.url().isEmpty())
+        m_snapshot.device = s.device.trimmed();
     m_request = request;
     m_snapshot.serverAddress = Settings::serverAddress(s.url);
     m_snapshot.autoReconnect = s.autoReconnect;
